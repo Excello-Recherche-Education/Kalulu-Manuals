@@ -110,6 +110,8 @@ shots:
     recipe: scene
     args:
       scene: "res://sources/menus/login/login.tscn"
+      # Without an open pack the login screen leaves for the downloader.
+      language: "@pack"
       seed_account: true
       students: *cast
 
@@ -117,6 +119,7 @@ shots:
     recipe: scene
     args:
       scene: "res://sources/menus/login/login.tscn"
+      language: "@pack"
       seed_account: true
       students: *cast
       after:
@@ -167,6 +170,8 @@ shots:
   student-details:
     recipe: student_details
     args:
+      # The progression table is built from the pack's lessons.
+      language: "@pack"
       seed_account: true
       students: *cast
       device: 1

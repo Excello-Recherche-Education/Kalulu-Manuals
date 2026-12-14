@@ -10,6 +10,12 @@ as `manual_capture/`, Godot runs it as a scene, it writes one PNG per shot, and
 the directory is removed again. Kalulu-Frontend is left exactly as it was found
 -- it is a public repository and owes the manuals nothing.
 
+The app's own user data is left alone too. The screens the harness drives still
+save what they show (a sample student's progression, its speeches), and they
+save it into whichever account the device is on. So for the length of a batch
+an `override.cfg` beside `project.godot` points `user://` at a folder of its own,
+emptied before and after the run, and is removed with the harness.
+
 Two hard constraints, both learned the expensive way:
 
 * **Never `--headless`.** The dummy rasterizer renders nothing and every PNG
@@ -25,6 +31,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,10 +40,33 @@ GODOT_ENV_VAR = "GODOT"
 #: name: Godot skips hidden directories when it scans, so `res://.foo/bar.gd`
 #: never gets imported and cannot be loaded.
 HARNESS_DIR = "manual_capture"
+#: Godot reads this file beside project.godot and lets it override any project
+#: setting. Capture uses it to give the run a `user://` of its own.
+OVERRIDE_FILE = "override.cfg"
+#: The folder that `user://` becomes during a capture, under the OS's
+#: application-data directory, where Godot puts every custom user dir.
+CAPTURE_USER_DIR = "kalulu-manual-capture"
+OVERRIDE_TEXT = f"""[application]
+
+config/use_custom_user_dir=true
+config/custom_user_dir_name="{CAPTURE_USER_DIR}"
+"""
 
 
 class CaptureError(Exception):
     pass
+
+
+def capture_user_dir() -> Path:
+    """Where `user://` points while the harness runs: Godot's custom user dir."""
+    home = Path.home()
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
+    return base / CAPTURE_USER_DIR
 
 
 def find_frontend(explicit: Path | None = None) -> Path:
@@ -250,6 +280,13 @@ def _capture_batch(
     out_dir.mkdir(parents=True, exist_ok=True)
     harness_src = Path(__file__).resolve().parent / "godot"
     harness_dst = frontend / HARNESS_DIR
+    override = frontend / OVERRIDE_FILE
+    if override.exists():
+        # Not ours to replace, and capture would delete it afterwards.
+        raise CaptureError(
+            f"{override} already exists; capture needs that file for itself. "
+            "Move it aside and run again."
+        )
     if harness_dst.exists():
         shutil.rmtree(harness_dst)
     shutil.copytree(harness_src, harness_dst)
@@ -273,6 +310,10 @@ def _capture_batch(
 
     _check_harness_compiles(frontend, godot)
 
+    user_dir = capture_user_dir()
+    shutil.rmtree(user_dir, ignore_errors=True)
+    override.write_text(OVERRIDE_TEXT, encoding="utf-8")
+
     env = {**os.environ, "KALULU_MANUAL_JOBS": str(jobs_path.resolve())}
     command = [
         godot,
@@ -294,7 +335,9 @@ def _capture_batch(
             f"Godot did not finish within {budget}s for {len(shots)} shot(s); killed it"
         ) from exc
     finally:
+        override.unlink(missing_ok=True)
         shutil.rmtree(harness_dst, ignore_errors=True)
+        shutil.rmtree(user_dir, ignore_errors=True)
 
     if verbose:
         print(proc.stdout)

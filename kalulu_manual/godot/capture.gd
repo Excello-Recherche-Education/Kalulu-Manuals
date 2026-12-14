@@ -74,6 +74,27 @@ func _ready() -> void:
 	get_tree().quit(0)
 
 
+## Opens the content pack a shot names, straight from Kalulu-Languages.
+##
+## A pack installed on this machine has the sounds too, but only the packs
+## someone happened to download, and capture runs with a `user://` of its own
+## where none is installed. Pointing at Kalulu-Languages makes every pack
+## available on any checkout -- the screens read their graphemes out of the
+## database, and nothing here needs the audio. The login screens need one too:
+## without an open pack they leave for the pack downloader.
+func _open_pack(args: Dictionary) -> bool:
+	var language: String = args.get("language", "fr_FR")
+	Database.language = language
+	var pack_path: String = args.get("pack_path", "")
+	if not pack_path.is_empty() and FileAccess.file_exists(pack_path):
+		Database.db_path = pack_path
+	Database.connect_to_db()
+	if not Database.is_open:
+		push_warning("CAPTURE: no language pack for %s (looked at %s)" % [language, Database.db_path])
+		return false
+	return true
+
+
 ## The scene of the helper Kalulu, the one who climbs out of a hole to explain
 ## a screen. Behind him is a 67%-opaque near-black ColorRect covering the whole
 ## view, which is exactly the part of a screenshot a manual cannot use.
@@ -146,7 +167,14 @@ func _capture(shot: Dictionary, out_dir: String) -> void:
 
 	var root: Node = null
 	var error := ""
+	# The gameplay recipes open their pack themselves; any other screen that
+	# reads one (the login screens, the student's progression) names its
+	# language in shots.yaml and gets it here.
+	if args.has("language") and recipe not in ["gameplay", "garden_wheel"] and not _open_pack(args):
+		error = "no language pack"
 	match recipe:
+		_ when not error.is_empty():
+			pass
 		"scene":
 			root = _instantiate(args.get("scene", ""))
 		"register_step":
@@ -289,18 +317,7 @@ func _is_flat(image: Image) -> bool:
 ## would depend on save files on this machine, and the manual's screenshots
 ## must be the same on every machine.
 func _gameplay(args: Dictionary) -> Node:
-	var language: String = args.get("language", "fr_FR")
-	Database.language = language
-	# A pack installed on this machine has the sounds too, but only the packs
-	# someone happened to download. Pointing straight at Kalulu-Languages makes
-	# every pack available on any checkout -- the gardens read their graphemes
-	# out of the database, and nothing here needs the audio.
-	var pack_path: String = args.get("pack_path", "")
-	if not pack_path.is_empty() and FileAccess.file_exists(pack_path):
-		Database.db_path = pack_path
-	Database.connect_to_db()
-	if not Database.is_open:
-		push_warning("CAPTURE: no language pack for %s (looked at %s)" % [language, Database.db_path])
+	if not _open_pack(args):
 		return null
 
 	UserDataManager.student = args.get("student_name", "Alice")
@@ -452,6 +469,10 @@ func _seed_account(args: Dictionary) -> void:
 		students[device].append(data)
 	settings.students = students
 	UserDataManager.teacher_settings = settings
+	# The device the screens say they are on ("Connexion à l'appareil 1"). It is
+	# read from device_settings.tres, which a capture's own user:// does not
+	# have, so it is set here, in memory, like the rest of the account.
+	UserDataManager.get_device_settings().device_id = int(args.get("device", 1))
 
 
 ## A registration step, composed inside the real registration screen.

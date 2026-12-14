@@ -222,6 +222,14 @@ every named control landed, and the directory is deleted again. **Kalulu-Fronten
 is left exactly as it was found** — it is a public repository and owes the
 manuals nothing.
 
+**So is the app's user data.** The screens the harness drives still save what
+they show — a sample student's progression, its speeches — into whichever account
+the device is on. For the length of a run an `override.cfg` beside
+`project.godot` points `user://` at a folder of its own
+(`kalulu-manual-capture`, under the OS's application-data directory), emptied
+before and after, and removed with the harness. Capture refuses to start when the
+frontend already has an `override.cfg`, since it would replace it.
+
 Three constraints, each learned the hard way:
 
 - **Never `--headless`.** The dummy rasterizer renders nothing and every PNG
