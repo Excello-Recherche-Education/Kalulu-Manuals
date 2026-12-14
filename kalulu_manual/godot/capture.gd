@@ -43,6 +43,13 @@ func _ready() -> void:
 	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_ALWAYS_ON_TOP, true)
 	DisplayServer.window_move_to_foreground()
 
+	# A screen that navigates away (change_scene_to_file) frees the current
+	# scene. If that were the harness, its watchdog would go with it and the run
+	# would hang with nobody watching: the login screen did exactly that the day
+	# it found no language pack. Out of current_scene, the harness survives, and
+	# _left_for() reports the screen that tried to leave.
+	get_tree().current_scene = null
+
 	var jobs_path := OS.get_environment("KALULU_MANUAL_JOBS")
 	if jobs_path.is_empty():
 		push_error("KALULU_MANUAL_JOBS is not set")
@@ -93,6 +100,21 @@ func _open_pack(args: Dictionary) -> bool:
 		push_warning("CAPTURE: no language pack for %s (looked at %s)" % [language, Database.db_path])
 		return false
 	return true
+
+
+## The scene a shot navigated to, or "" when it stayed put.
+##
+## The harness is not the current scene (see _ready), so anything that is has
+## been put there by a change_scene_to_file during the shot. It is freed here,
+## so the next shot starts clean, and named, so the failure says where it went.
+func _left_for() -> String:
+	var stray: Node = get_tree().current_scene
+	if stray == null:
+		return ""
+	var where: String = stray.scene_file_path if not stray.scene_file_path.is_empty() else str(stray.name)
+	get_tree().current_scene = null
+	stray.queue_free()
+	return where
 
 
 ## The scene of the helper Kalulu, the one who climbs out of a hole to explain
@@ -229,6 +251,15 @@ func _capture(shot: Dictionary, out_dir: String) -> void:
 	if not bool(args.get("keep_kalulu", false)):
 		_hide_helper_kalulu(root)
 		await _settle(4)
+
+	var left_for := _left_for()
+	if not left_for.is_empty():
+		viewport.queue_free()
+		error = "the screen left for %s instead of staying to be captured" % left_for
+		_results.append({"key": key, "locale": locale, "ok": false, "error": error})
+		push_warning("CAPTURE %s: %s" % [key, error])
+		print("CAPTURE: %s (%s) FAILED: %s" % [key, locale, error])
+		return
 
 	var image := await _grab(viewport)
 	var crop: Variant = args.get("crop", null)
