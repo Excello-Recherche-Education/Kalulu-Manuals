@@ -30,8 +30,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import queue
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -202,6 +205,12 @@ class Shot:
 #: every batch costs a few seconds of boot and makes it rare.
 BATCH_SIZE = 12
 
+#: How long Godot may go without finishing a shot before the run is stopped.
+#: The harness gives up on a shot after 90 s by itself; this is for the cases it
+#: cannot see, so a stuck window is caught in minutes rather than at the end of
+#: the batch budget, and the error names the shot it stopped on.
+STALL_SECONDS = 150
+
 #: Blank frames still slip through occasionally, so rejected shots are simply
 #: taken again in a fresh process. One retry clears it in practice; the point of
 #: the cap is that a screen which is *genuinely* unreachable still fails, rather
@@ -236,9 +245,59 @@ def capture(
         retry = [s for s in pending if not combined.get(f"{s.locale}/{s.key}", {}).get("ok")]
         if not retry or attempt == MAX_ATTEMPTS:
             break
-        print(f"  {len(retry)} capture(s) came back blank; retrying (attempt {attempt + 1})")
+        print(f"  {len(retry)} capture(s) failed (blank, or the screen left); retrying (attempt {attempt + 1})")
         pending = retry
     return combined
+
+
+def _run_watched(command: list[str], env: dict, budget: int) -> tuple[str, str]:
+    """Run Godot, reading its output as it comes; stop it when it stalls.
+
+    Returns everything it printed, and an empty string, or the reason it was
+    stopped: no finished shot for STALL_SECONDS, or the whole batch over budget.
+    """
+    proc = subprocess.Popen(
+        command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, start_new_session=True,
+    )
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    output: list[str] = []
+    started = last_progress = time.monotonic()
+    last_shot = "none yet"
+    stalled = ""
+    while True:
+        try:
+            line = lines.get(timeout=5)
+        except queue.Empty:
+            line = ""
+        if line is None:
+            break
+        if line:
+            output.append(line)
+            if line.startswith("CAPTURE: "):
+                last_progress = time.monotonic()
+                last_shot = line[len("CAPTURE: "):].strip()
+        now = time.monotonic()
+        if now - last_progress > STALL_SECONDS:
+            stalled = (f"no shot finished for {STALL_SECONDS}s; the last one to finish was "
+                       f"{last_shot}. The next one is stuck: its window is probably waiting "
+                       "on a dialog or on a scene that never arrives.")
+            break
+        if now - started > budget:
+            stalled = f"Godot did not finish within {budget}s; the last shot to finish was {last_shot}"
+            break
+    if stalled:
+        proc.kill()
+    proc.wait()
+    return "".join(output), stalled
 
 
 def _reject_blank(results: dict[str, dict]) -> None:
@@ -321,32 +380,29 @@ def _capture_batch(
         str(frontend),
         f"res://{HARNESS_DIR}/capture.tscn",
     ]
-    # The harness has its own per-shot watchdog; this is the backstop for the
-    # cases it cannot see, such as Godot never getting as far as running it.
+    # The harness has its own per-shot watchdog; these are the backstops for the
+    # cases it cannot see, such as Godot never getting as far as running it, or a
+    # window left waiting on a dialog. Godot's output is read as it comes: every
+    # finished shot prints a "CAPTURE: " line, and a run that prints none for
+    # STALL_SECONDS is stopped, naming the last shot that did finish.
     budget = min(timeout, 60 + 60 * len(shots))
     try:
-        proc = subprocess.run(
-            command, env=env, capture_output=True, text=True, timeout=budget,
-            start_new_session=True,
-        )
-    except subprocess.TimeoutExpired as exc:
-        _kill_stragglers()
-        raise CaptureError(
-            f"Godot did not finish within {budget}s for {len(shots)} shot(s); killed it"
-        ) from exc
+        output, stalled = _run_watched(command, env, budget)
     finally:
         override.unlink(missing_ok=True)
         shutil.rmtree(harness_dst, ignore_errors=True)
         shutil.rmtree(user_dir, ignore_errors=True)
 
     if verbose:
-        print(proc.stdout)
-        print(proc.stderr)
+        print(output)
+    if stalled:
+        _kill_stragglers()
+        raise CaptureError(stalled + "\n" + "\n".join(output.strip().splitlines()[-15:]))
 
     # Godot's exit code is not a success signal -- it returns 0 from aborted
     # runs too. The results file is the only thing worth believing.
     if not result_path.exists():
-        tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-15:])
+        tail = "\n".join(output.strip().splitlines()[-15:])
         raise CaptureError(f"the harness wrote no results. Godot said:\n{tail}")
 
     results = json.loads(result_path.read_text(encoding="utf-8")).get("results", [])
