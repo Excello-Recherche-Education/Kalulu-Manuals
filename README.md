@@ -37,14 +37,19 @@ follow it: a *guide* in French and Italian, a *manual* in Spanish and
 Portuguese. Change the cover's wording and those follow it too, or the page
 footers will disagree with the cover.
 
-Each covers how the game is played — the chain of gardens, what a lesson is,
-bosses, the brain screen — then creating an account, signing in, how a child
-signs in with a symbol code, and adding, renaming and deleting students, with a
+Each covers creating an account, signing in, how a child signs in with a
+symbol code, how the game is played — the chain of gardens, what a lesson is,
+bosses, the brain screen — adding, renaming and deleting students, synchronising
+and the sheet of student codes, and what to do when something goes wrong, with a
 screenshot of every screen involved.
 
 They are navigable, not just printable: the table of contents is clickable and
 carries page numbers, and every section and step is a bookmark in the reader's
 sidebar. Page numbers come from a two-pass build, so they are the real ones.
+
+Each version's guides are published as a release of this repository, tagged
+`guides-<version>` and titled *Kalulu Guides <version>*, with the four PDFs
+attached.
 
 ## The installation help
 
@@ -123,7 +128,7 @@ carry a **draft banner on the cover** until their `reviewed:` flag is set to
 Teacher and parent, in **one document**. The app really does differ between
 them — a parent names each child during registration, a teacher only says how
 many students a device has and renames them afterwards — but that is five
-steps out of forty-three, and splitting the manual in two over five steps made
+steps out of forty-nine, and splitting the manual in two over five steps made
 every reader answer a question about themselves before they could download
 anything.
 
@@ -184,12 +189,15 @@ not depend on which packs happen to be installed on this machine.
 ## Requirements
 
 - Python 3.11+
-- **Kalulu-Frontend checked out next to this repository.** The generator drives
-  it to take the screenshots. Cloning
-  [Kalulu-Main](https://github.com/Excello-Recherche-Education/Kalulu-Main)
-  with `--recurse-submodules` puts both in the right place.
-- Godot 4.7, for capture only. Found via `$GODOT`, then the Steam install, then
-  `PATH` — the same order as Kalulu-Main's `scripts/kalulu-env.sh`.
+- **[Kalulu-Frontend](https://github.com/Excello-Recherche-Education/Kalulu-Frontend)
+  checked out next to this repository**, as `../Kalulu-Frontend`. The generator
+  drives it to take the screenshots, and `scan` and `sync-ui-strings` read it.
+  Elsewhere, pass `--frontend` or set `$KALULU_FRONTEND`.
+- **[Kalulu-Languages](https://github.com/Excello-Recherche-Education/Kalulu-Languages)
+  next to it too**, as `../Kalulu-Languages`, or named by `$KALULU_LANGUAGES`:
+  the gameplay screenshots read their packs from it (see "Content packs").
+- Godot 4.8, the version Kalulu-Frontend is on, for capture only. Found via
+  `--godot`, then `$GODOT`, then the macOS Steam install, then `PATH`.
 - **`kalulu-fonts/` checked out**: `git submodule update --init`, unless this
   repository was cloned with `--recurse-submodules`. Without it the manual is
   set in Helvetica, with a warning. Mulish is converted to TrueType into
@@ -208,8 +216,16 @@ kalulu-manual build --no-capture     # never launch Godot; use what is on disk
 kalulu-manual capture --recapture    # re-render every screenshot from the app
 kalulu-manual check                  # validate content, report gaps, build nothing
 kalulu-manual shots                  # screenshot coverage per language
+kalulu-manual annotations            # contact sheet of every annotated screenshot
+kalulu-manual scan --since game/3.1.6  # what changed in the app since that release
 kalulu-manual sync-ui-strings        # refresh the app's translations from the frontend
 ```
+
+`scan` compares two points of Kalulu-Frontend (`--until` defaults to its `HEAD`)
+and reports what may need writing: changed screens, mapped to the steps that
+show them; interface strings added, removed or retexted; and menu screens no
+step covers yet. It exits 1 when a change wants a decision before the guides go
+out; an undocumented screen on its own is reported without failing.
 
 `--strict` turns missing screenshots and untranslated interface keys into a
 non-zero exit, for CI.
@@ -253,17 +269,24 @@ content/
 └── strings/<locale>.yaml  the prose, the glossary, and the audience wording
 kalulu-fonts/              submodule: Kalulu-Fonts, the fonts every Kalulu repository uses
 kalulu_manual/
-├── cli.py       build | capture | check | shots | sync-ui-strings
+├── cli.py       build | capture | check | shots | annotations | scan | sync-ui-strings
 ├── content.py   merges structure with translations
+├── model.py     the merged manual's shape
 ├── capture.py   drives Godot
 ├── godot/       the harness copied into the frontend
 ├── shots.py     screenshot lookup, annotation, placeholders
+├── scan.py      what changed in the app between two releases
+├── uistrings.py the app's translated labels, from ui_strings.csv
 ├── render.py    the PDF
 ├── fonts.py     Mulish from kalulu-fonts/, converted to TrueType into build/fonts/
 └── theme.py     palette and fonts, from the app's design tokens
 assets/
 ├── covers/      the designer's front and back cover, one <locale>.pdf each
 └── screenshots/ overrides for screens the harness cannot reach
+installation-help/   the two installation help PDFs, committed
+tools/
+├── build_installation_help.py
+└── derive_cover.py
 ```
 
 Structure and prose are separate files on purpose: re-ordering a flow should not
@@ -279,12 +302,16 @@ overlook than a crash nobody ran.
 - Written language: **English** for code, comments, commit messages and this
   README. The manual content itself is authored in the languages it is
   generated for.
-- This repository is consumed as a git submodule of the private `Kalulu-Main`
-  superproject, which tracks its `main` branch.
+- Every change goes through a pull request into `main`, merged with a merge
+  commit.
 
 ## License
 
-To be defined. No font is kept here: `kalulu-fonts/` is the
+Copyright (c) 2026 Excello. Licensed under
+[Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/)
+(CC BY-SA 4.0) — see [LICENSE](LICENSE).
+
+No font is kept here: `kalulu-fonts/` is the
 [Kalulu-Fonts](https://github.com/Excello-Recherche-Education/Kalulu-Fonts)
 repository, a submodule, and Mulish is under the SIL Open Font License (see its
 `LICENSE.md`).
